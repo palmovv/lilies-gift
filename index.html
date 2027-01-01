@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<title>Сияющие лилии</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;background:#000;overflow:hidden;font-family:system-ui,sans-serif}
+  body{display:flex;flex-direction:column}
+  #scene{flex:1;min-height:0;width:100%;display:block}
+  #caption{color:#999;text-align:center;font-size:15px;height:34px;opacity:0;transition:opacity 1s}
+  #editor{margin:4px 6% 5vh;height:16vh;min-height:110px;background:#0e1018;border:1px solid #2a2d38;
+          border-radius:11px;overflow:hidden;display:flex;flex-direction:column;transition:opacity 1s}
+  #bar{display:flex;align-items:center;gap:6px;padding:7px 10px;background:#1a1d27;color:#aab;font-size:11px}
+  #bar i{width:9px;height:9px;border-radius:50%;background:#ec6a5e}
+  #bar i:nth-child(2){background:#f4bf4f} #bar i:nth-child(3){background:#61c554}
+  #bar span{margin-left:6px} #bar b{margin-left:auto;font-weight:400}
+  #view{flex:1;overflow:hidden;font:10px/14px ui-monospace,Menlo,Consolas,monospace;color:#c9d4f0}
+  #code{white-space:pre;padding-top:4px}
+  #code em{display:inline-block;width:32px;text-align:right;margin-right:12px;color:#555b70;font-style:normal}
+  #final{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+         gap:12px;opacity:0;pointer-events:none;transition:opacity 1.5s;color:#fff}
+  #final.on{opacity:1;pointer-events:auto}
+  #final svg{width:56px;height:56px}
+  #final h1{font-size:30px} #final p{color:#aaa} #final a{color:#f06aa8;font-weight:600;text-decoration:none}
+  #again{margin-top:18px;background:none;border:1px solid #444;color:#ccc;border-radius:20px;padding:8px 20px}
+</style>
+</head>
+<body>
+<canvas id="scene"></canvas>
+<div id="caption">Нежность в каждом символе.</div>
+<div id="editor">
+  <div id="bar"><i></i><i></i><i></i><span>lilies_gift.js — код</span><b id="brand"></b></div>
+  <div id="view"><div id="code"></div></div>
+</div>
+<div id="final">
+  <svg viewBox="-50 -50 100 100"><g fill="#ee5f9f">
+    <ellipse cy="-24" rx="13" ry="23"/><ellipse cy="-24" rx="13" ry="23" transform="rotate(72)"/>
+    <ellipse cy="-24" rx="13" ry="23" transform="rotate(144)"/><ellipse cy="-24" rx="13" ry="23" transform="rotate(216)"/>
+    <ellipse cy="-24" rx="13" ry="23" transform="rotate(288)"/></g><circle r="9" fill="#fff"/></svg>
+  <h1 id="title"></h1><p>Пусть согревает.</p><a id="link"></a>
+  <button id="again">Посмотреть ещё раз</button>
+</div>
+<script>
+// ===== НАСТРОЙКИ =====
+const BRAND = "MyGift";
+const BOT = "MyGiftBot";                  // юзернейм вашего бота без @
+const TEXT = "СИЯЮЩИЕЛИЛИИМЕЧТАТЬЛЮБИТЬЦВЕСТИ";
+const DURATION = 18;                      // секунда, с которой букет рассыпается
+
+const tg = window.Telegram?.WebApp;
+tg?.ready(); tg?.expand();
+tg?.setHeaderColor?.("#000000"); tg?.setBackgroundColor?.("#000000");
+
+const $ = id => document.getElementById(id);
+$("brand").textContent = BRAND; $("title").textContent = BRAND;
+$("link").textContent = "@" + BOT; $("link").href = "https://t.me/" + BOT;
+
+// ===== МОДЕЛЬ БУКЕТА =====
+let seed = 7;
+const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+const add = (a,b) => [a[0]+b[0], a[1]+b[1], a[2]+b[2]];
+const mul = (a,s) => [a[0]*s, a[1]*s, a[2]*s];
+const norm = a => mul(a, 1/(Math.hypot(...a)||1));
+const cross = (a,b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
+const lerp = (a,b,t) => a+(b-a)*t;
+const smooth = (a,b,x) => { x=Math.min(1,Math.max(0,(x-a)/(b-a))); return x*x*(3-2*x); };
+
+const points = [];
+function point(p, color, appear, center) {
+  points.push({p, color, appear, center, seed: rnd(),
+    vel: [(rnd()-.5)*5, (rnd()-.3)*4, (rnd()-.5)*5]});
+}
+
+// центр цветка и направление, куда он смотрит
+const flowers = [
+  [ 0.0, 2.9, 0.0], [-1.9, 2.4, 0.5], [ 1.9, 2.3, 0.4], [-0.9, 2.2, 1.6], [ 1.0, 2.5,-1.6],
+  [-1.2, 3.2,-1.1], [ 1.2, 3.4, 0.9], [ 0.3, 1.6, 1.4], [-2.2, 1.4,-0.8], [ 2.1, 1.2,-0.7], [0.1,1.9,-1.9]
+];
+const palette = [[255,238,242],[255,175,200],[255,250,245],[240,150,185]];
+const ROOT = [0,-4.4,0];
+
+flowers.forEach((c, i) => {
+  const dir = norm([c[0]*.6, .75, c[2]*.6 + .15]);
+  const u = norm(cross(dir, [0.3,0,1])), v = cross(dir, u);
+  const color = palette[i % palette.length];
+  // 6 лепестков
+  for (let k=0;k<6;k++) {
+    const a = k*Math.PI/3 + i;
+    const radial = add(mul(u,Math.cos(a)), mul(v,Math.sin(a)));
+    const side = cross(dir, radial);
+    for (let n=0;n<220;n++) {
+      const s = rnd(), w = (rnd()*2-1) * Math.sin(Math.PI*Math.min(.97,s*.9+.05)) * .36;
+      const out = s*1.35, up = Math.sin(s*2.1)*.62 - s*s*.22 + w*w*.8;
+      const p = add(c, add(mul(radial,out), add(mul(side,w), mul(dir,up))));
+      const tint = s<.25 ? [255,190,120] : Math.abs(w)<.045 ? [245,130,170] : color;
+      point(p, tint, 1.6 + s*.4 + rnd()*.5, c);
+    }
+  }
+  // тычинки
+  for (let k=0;k<6;k++) {
+    const a = k*Math.PI/3 + .5;
+    const tip = add(c, add(mul(dir,.9), add(mul(u,Math.cos(a)*.35), mul(v,Math.sin(a)*.35))));
+    for (let n=0;n<12;n++) point(add(c, mul(add(tip,mul(c,-1)), n/11)), n>8?[255,150,40]:[200,230,150], 2.2+n/30, c);
+  }
+  // стебель: кривая от основания букета к цветку
+  const mid = [c[0]*.18, -.6, c[2]*.18];
+  for (let n=0;n<420;n++) {
+    const t = rnd();
+    const q = [0,1,2].map(j => (1-t)**2*ROOT[j] + 2*(1-t)*t*mid[j] + t*t*c[j] + (rnd()-.5)*.14);
+    point(q, [90,190+rnd()*40,110], t*1.6, null);
+  }
+});
+// листья
+for (let l=0;l<14;l++) {
+  const a = l*2.4, len = 2 + rnd()*1.8, base = [0, -2.6 + rnd()*2, 0];
+  for (let n=0;n<220;n++) {
+    const s = rnd(), w = (rnd()*2-1)*Math.sin(Math.PI*s)*.25;
+    const r = s*len*.65;
+    point([base[0]+Math.cos(a)*r - Math.sin(a)*w, base[1]+s*len*.8 - s*s*.5, base[2]+Math.sin(a)*r + Math.cos(a)*w],
+          [70,165,95], .6+s*1.2, null);
+  }
+}
+// летающие буквы вокруг
+const dust = Array.from({length:230}, () => ({x:rnd(), y:rnd(), s:rnd(), ch:TEXT[Math.floor(rnd()*TEXT.length)]}));
+
+// ===== РЕНДЕР =====
+const canvas = $("scene"), ctx = canvas.getContext("2d");
+let W, H, cw, ch, cols, rows, depth, cell;
+const DPR = Math.min(devicePixelRatio || 1, 2);
+
+function resize() {
+  W = canvas.clientWidth; H = canvas.clientHeight;
+  canvas.width = W*DPR; canvas.height = H*DPR;
+  cw = Math.max(4, W/90); ch = cw*1.22;
+  cols = Math.ceil(W/cw); rows = Math.ceil(H/ch);
+  depth = new Float32Array(cols*rows); cell = new Array(cols*rows);
+  glyphs.clear();
+}
+// кэш букв: fillText тысячи раз за кадр слишком медленный на телефоне
+const glyphs = new Map();
+function glyph(letter, color) {
+  const key = letter + color;
+  let g = glyphs.get(key);
+  if (!g) {
+    g = document.createElement("canvas");
+    g.width = Math.ceil(cw*DPR*1.4); g.height = Math.ceil(ch*DPR*1.4);
+    const x = g.getContext("2d");
+    x.font = `bold ${cw*1.35*DPR}px ui-monospace,Menlo,monospace`;
+    x.textAlign = "center"; x.textBaseline = "middle"; x.fillStyle = color;
+    x.fillText(letter, g.width/2, g.height/2);
+    glyphs.set(key, g);
+  }
+  return g;
+}
+const draw = (letter, x, y, color) => {
+  const g = glyph(letter, color);
+  ctx.drawImage(g, x*DPR - g.width/2, y*DPR - g.height/2);
+};
+
+function render(t) {
+  ctx.fillStyle = "#000"; ctx.fillRect(0,0,canvas.width,canvas.height);
+  depth.fill(1e9); cell.fill(null);
+  const angle = t*.445, cos = Math.cos(angle), sin = Math.sin(angle);
+  const scale = Math.min(W/7, H/10.4);
+  const fadeAll = 1 - smooth(DURATION+1.2, DURATION+3.2, t);
+
+  for (const pt of points) {
+    const born = smooth(pt.appear, pt.appear+.7, t);
+    if (born <= 0) continue;
+    let [x,y,z] = pt.p;
+    if (pt.center) {                       // раскрытие бутона
+      const open = .18 + .82*smooth(2, 5.5, t);
+      const c = pt.center;
+      x = lerp(c[0],x,open); y = lerp(c[1],y,open); z = lerp(c[2],z,open);
+    }
+    const sc = smooth(DURATION + pt.seed*1.6, DURATION + pt.seed*1.6 + 1.58, t);
+    x += pt.vel[0]*sc; y += pt.vel[1]*sc; z += pt.vel[2]*sc;
+
+    const rx = x*cos - z*sin, rz = x*sin + z*cos;
+    const d = 14 - rz;
+    const persp = 14/d;
+    const col = Math.floor((W/2 + rx*scale*persp)/cw);
+    const row = Math.floor((H*.5 - (y - .2)*scale*persp)/ch);
+    if (col<0 || row<0 || col>=cols || row>=rows) continue;
+    const i = row*cols + col;
+    if (d < depth[i]) {
+      depth[i] = d;
+      const light = born * fadeAll * Math.min(1, Math.max(.4, .75 + rz*.13));
+      cell[i] = {c: pt.color, light};
+    }
+  }
+
+  for (let row=0; row<rows; row++) for (let col=0; col<cols; col++) {
+    const v = cell[row*cols+col];
+    if (!v) continue;
+    const l = Math.round(v.light*10)/10;
+    if (l <= 0) continue;
+    const color = `rgb(${v.c.map(n => Math.round(n*l/8)*8).join(",")})`;
+    draw(TEXT[(col + 3*row) % TEXT.length], (col+.5)*cw, (row+.5)*ch, color);
+  }
+
+  ctx.globalAlpha = smooth(2, 4, t) * fadeAll;
+  for (const p of dust) {
+    const y = ((p.y - t*.012*(.4+p.s)) % 1 + 1) % 1;
+    const x = p.x + Math.sin(t*.5 + p.s*9)*.015;
+    draw(p.ch, x*W, y*H, p.s>.5 ? "#e8dfe3" : "#8d8489");
+  }
+  ctx.globalAlpha = 1;
+}
+
+// ===== БЕГУЩИЙ КОД (показываем настоящие функции этой программы) =====
+const source = [smooth, point, glyph, render].map(String).join("\n\n").split("\n");
+$("code").innerHTML = source.map((line,i) =>
+  `<em>${i+1}</em>${line.replace(/&/g,"&amp;").replace(/</g,"&lt;")}`).join("\n");
+
+// ===== ЦИКЛ =====
+let start = null, done = false;
+function frame(now) {
+  start ??= now;
+  const t = (now - start)/1000;
+  render(t);
+  const max = Math.max(0, $("code").offsetHeight - $("view").offsetHeight);
+  $("code").style.transform = `translateY(${-Math.min(max, max*t/(DURATION+3))}px)`;
+  $("caption").style.opacity = t>9 && t<DURATION ? 1 : 0;
+  $("editor").style.opacity = smooth(.3,1.5,t) * (1 - smooth(DURATION+1, DURATION+3, t));
+  if (t > DURATION+2.8 && !done) { done = true; $("final").classList.add("on"); tg?.HapticFeedback?.notificationOccurred("success"); }
+  if (t < DURATION+4) requestAnimationFrame(frame);
+}
+function play() { start = null; done = false; $("final").classList.remove("on"); requestAnimationFrame(frame); }
+$("again").onclick = play;
+addEventListener("resize", () => { resize(); if (done) render(DURATION+4); });
+resize(); play();
+</script>
+</body>
+</html>
